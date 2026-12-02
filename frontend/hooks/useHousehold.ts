@@ -62,7 +62,7 @@ export function useHousehold() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     window.dispatchEvent(new Event(SYNC_EVENT));
     // Sync to backend (fire-and-forget)
-    fetch("http://localhost:8000/household", {
+    fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "/backend"}/household`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(next),

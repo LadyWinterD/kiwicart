@@ -1,4 +1,6 @@
-const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+// Browser calls go through the Next.js "/backend" rewrite (see next.config.mjs),
+// so the app also works when opened from another device (e.g. a phone).
+const BASE = process.env.NEXT_PUBLIC_API_URL ?? "/backend";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {

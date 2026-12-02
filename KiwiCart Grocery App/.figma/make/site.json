@@ -1,0 +1,10 @@
+{
+  "description": "Finds New Zealand grocery specials, suggests budget-friendly meals, scans fridge contents, and compares supermarket prices to help households save time and money.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

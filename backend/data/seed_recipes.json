@@ -1,0 +1,121 @@
+[
+  {
+    "name": "Butter Chicken",
+    "description": "Creamy NZ-style butter chicken with rice",
+    "prep_mins": 30,
+    "servings": 4,
+    "tags": ["kids"],
+    "estimated_cost": 14.50,
+    "ingredients": [
+      { "name": "Chicken thighs", "quantity": "600g", "is_staple": false, "shelf_life_days": 3 },
+      { "name": "Butter chicken sauce", "quantity": "400ml jar", "is_staple": false, "shelf_life_days": 365 },
+      { "name": "Basmati rice", "quantity": "2 cups", "is_staple": true, "shelf_life_days": 730 },
+      { "name": "Cream", "quantity": "100ml", "is_staple": false, "shelf_life_days": 10 },
+      { "name": "Onion", "quantity": "1 large", "is_staple": true, "shelf_life_days": 30 }
+    ]
+  },
+  {
+    "name": "Salmon & Veggie Stir-Fry",
+    "description": "Quick salmon with seasonal veggies over rice noodles",
+    "prep_mins": 20,
+    "servings": 2,
+    "tags": ["fitness", "plant-based"],
+    "estimated_cost": 18.00,
+    "ingredients": [
+      { "name": "Salmon fillet", "quantity": "300g", "is_staple": false, "shelf_life_days": 2 },
+      { "name": "Broccoli", "quantity": "1 head", "is_staple": false, "shelf_life_days": 5 },
+      { "name": "Capsicum", "quantity": "1 large", "is_staple": false, "shelf_life_days": 7 },
+      { "name": "Rice noodles", "quantity": "200g", "is_staple": true, "shelf_life_days": 730 },
+      { "name": "Soy sauce", "quantity": "2 tbsp", "is_staple": true, "shelf_life_days": 730 },
+      { "name": "Sesame oil", "quantity": "1 tsp", "is_staple": true, "shelf_life_days": 365 }
+    ]
+  },
+  {
+    "name": "Classic Kiwi Lamb Chops",
+    "description": "Grilled NZ lamb chops with kumara mash",
+    "prep_mins": 35,
+    "servings": 4,
+    "tags": ["fitness"],
+    "estimated_cost": 22.00,
+    "ingredients": [
+      { "name": "Lamb chops", "quantity": "800g", "is_staple": false, "shelf_life_days": 3 },
+      { "name": "Kumara", "quantity": "500g", "is_staple": false, "shelf_life_days": 14 },
+      { "name": "Butter", "quantity": "50g", "is_staple": true, "shelf_life_days": 60 },
+      { "name": "Garlic", "quantity": "3 cloves", "is_staple": true, "shelf_life_days": 30 },
+      { "name": "Rosemary", "quantity": "2 sprigs", "is_staple": true, "shelf_life_days": 7 }
+    ]
+  },
+  {
+    "name": "Veggie Tofu Bowl",
+    "description": "Crispy tofu, edamame and brown rice with miso dressing",
+    "prep_mins": 25,
+    "servings": 2,
+    "tags": ["plant-based", "fitness"],
+    "estimated_cost": 11.00,
+    "ingredients": [
+      { "name": "Firm tofu", "quantity": "400g", "is_staple": false, "shelf_life_days": 7 },
+      { "name": "Brown rice", "quantity": "1.5 cups", "is_staple": true, "shelf_life_days": 730 },
+      { "name": "Edamame", "quantity": "150g frozen", "is_staple": false, "shelf_life_days": 180 },
+      { "name": "Miso paste", "quantity": "2 tbsp", "is_staple": true, "shelf_life_days": 365 },
+      { "name": "Baby spinach", "quantity": "80g", "is_staple": false, "shelf_life_days": 3 }
+    ]
+  },
+  {
+    "name": "Rotisserie Chicken & Coleslaw",
+    "description": "Grab-and-go deli chicken with fresh coleslaw",
+    "prep_mins": 5,
+    "servings": 4,
+    "tags": ["zero-cook", "kids"],
+    "estimated_cost": 16.00,
+    "ingredients": [
+      { "name": "Rotisserie chicken", "quantity": "1 whole", "is_staple": false, "shelf_life_days": 2 },
+      { "name": "Coleslaw mix", "quantity": "400g bag", "is_staple": false, "shelf_life_days": 4 },
+      { "name": "Mayonnaise", "quantity": "3 tbsp", "is_staple": true, "shelf_life_days": 60 },
+      { "name": "Dinner rolls", "quantity": "6 pack", "is_staple": false, "shelf_life_days": 3 }
+    ]
+  },
+  {
+    "name": "School Lunchbox Wraps",
+    "description": "Quick chicken and salad wraps for lunchboxes",
+    "prep_mins": 10,
+    "servings": 4,
+    "tags": ["kids"],
+    "estimated_cost": 9.50,
+    "ingredients": [
+      { "name": "Tortilla wraps", "quantity": "8 pack", "is_staple": false, "shelf_life_days": 7 },
+      { "name": "Sliced chicken breast", "quantity": "200g", "is_staple": false, "shelf_life_days": 4 },
+      { "name": "Cheese sticks", "quantity": "6 pack", "is_staple": false, "shelf_life_days": 21 },
+      { "name": "Baby spinach", "quantity": "60g", "is_staple": false, "shelf_life_days": 3 },
+      { "name": "Hummus", "quantity": "200g", "is_staple": true, "shelf_life_days": 10 }
+    ]
+  },
+  {
+    "name": "Pet Dinner Night (Human Too)",
+    "description": "Chicken thighs cooked two ways — one for the family, one plain for pets",
+    "prep_mins": 40,
+    "servings": 4,
+    "tags": ["pets", "kids"],
+    "estimated_cost": 13.00,
+    "ingredients": [
+      { "name": "Chicken thighs", "quantity": "1kg", "is_staple": false, "shelf_life_days": 3 },
+      { "name": "Pumpkin", "quantity": "300g", "is_staple": false, "shelf_life_days": 10 },
+      { "name": "Pasta", "quantity": "300g", "is_staple": true, "shelf_life_days": 730 },
+      { "name": "Pasta sauce", "quantity": "500g jar", "is_staple": false, "shelf_life_days": 365 }
+    ]
+  },
+  {
+    "name": "High-Protein Egg & Steak Bowl",
+    "description": "Pan-fried steak, two eggs and roasted veggies — 45g protein per serve",
+    "prep_mins": 20,
+    "servings": 2,
+    "tags": ["fitness"],
+    "estimated_cost": 20.00,
+    "ingredients": [
+      { "name": "Rump steak", "quantity": "400g", "is_staple": false, "shelf_life_days": 3 },
+      { "name": "Eggs", "quantity": "4 large", "is_staple": true, "shelf_life_days": 21 },
+      { "name": "Zucchini", "quantity": "2 medium", "is_staple": false, "shelf_life_days": 7 },
+      { "name": "Cherry tomatoes", "quantity": "250g punnet", "is_staple": false, "shelf_life_days": 5 },
+      { "name": "Olive oil", "quantity": "1 tbsp", "is_staple": true, "shelf_life_days": 365 }
+    ]
+  }
+]

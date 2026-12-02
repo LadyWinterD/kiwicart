@@ -1,0 +1,26 @@
+[
+  {
+    "name": "PAK'nSAVE",
+    "suburb": "Kilbirnie",
+    "city": "Wellington",
+    "lat": -41.3195,
+    "lng": 174.7985,
+    "loyalty_card": null
+  },
+  {
+    "name": "Woolworths",
+    "suburb": "Thorndon",
+    "city": "Wellington",
+    "lat": -41.2784,
+    "lng": 174.7767,
+    "loyalty_card": "Everyday Rewards"
+  },
+  {
+    "name": "New World",
+    "suburb": "Newtown",
+    "city": "Wellington",
+    "lat": -41.3157,
+    "lng": 174.7769,
+    "loyalty_card": "Clubcard"
+  }
+]

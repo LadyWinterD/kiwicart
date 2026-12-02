@@ -1,0 +1,30 @@
+# Node
+node_modules/
+frontend/.next/
+frontend/tsconfig.tsbuildinfo
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets and local config (never commit API keys)
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env
+frontend/.env.local
+
+# Local database (re-created and seeded on first run)
+backend/data/kiwicart.db
+backend/data/*.db-wal
+backend/data/*.db-shm
+
+# Figma Make export (reference copy only)
+KiwiCart Grocery App/node_modules/
+
+# General
+.DS_Store
+*.log

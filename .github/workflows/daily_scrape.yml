@@ -1,0 +1,32 @@
+name: Daily Specials Scrape
+
+on:
+  schedule:
+    # 18:00 UTC = 06:00 NZST (UTC+12). During NZDT (UTC+13) this runs at 07:00 NZ time.
+    - cron: "0 18 * * *"
+  workflow_dispatch:        # Allow manual trigger from GitHub UI
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    env:
+      BACKEND_URL: ${{ secrets.BACKEND_URL }}
+
+    steps:
+      - name: Trigger specials scan
+        run: |
+          if [ -z "$BACKEND_URL" ]; then
+            echo "::warning::BACKEND_URL secret is not set. Add it under Settings > Secrets and variables > Actions (e.g. https://your-backend.example.com). Skipping scan."
+            exit 0
+          fi
+          BASE="${BACKEND_URL%/}"
+          status=$(curl -sS -o response.json -w "%{http_code}" -X POST \
+            --max-time 120 --retry 2 --retry-delay 5 \
+            "$BASE/specials/scan" || echo "000")
+          echo "HTTP $status"
+          cat response.json 2>/dev/null || true
+          echo
+          if [ "$status" -lt 200 ] || [ "$status" -ge 300 ]; then
+            echo "::error::Specials scan failed with HTTP $status"
+            exit 1
+          fi

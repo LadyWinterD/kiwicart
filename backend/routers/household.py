@@ -1,13 +1,14 @@
 import json
 from fastapi import APIRouter, HTTPException
 from database import get_db
+from services.tenant import hid
 from models.household import HouseholdUpdate, HouseholdOut
 
 router = APIRouter(prefix="/household", tags=["household"])
 
 
 async def _fetch_household(db):
-    async with db.execute("SELECT * FROM household WHERE id = 1") as cur:
+    async with db.execute("SELECT * FROM household WHERE id = ?", (hid(),)) as cur:
         row = await cur.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Household not found")
@@ -39,7 +40,7 @@ async def update_household(body: HouseholdUpdate):
         if updates:
             set_clause = ", ".join(f"{k} = :{k}" for k in updates)
             await db.execute(
-                f"UPDATE household SET {set_clause} WHERE id = 1", updates
+                f"UPDATE household SET {set_clause} WHERE id = {int(hid())}", updates
             )
             await db.commit()
 

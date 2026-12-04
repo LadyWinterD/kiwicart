@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Literal, Optional
 from database import get_db
+from services.tenant import hid
 from services.email_alert import send_deal_alert
 
 router = APIRouter(prefix="/favorites", tags=["favorites"])
@@ -29,7 +30,7 @@ async def _fetchone(db, sql, params=()):
 async def get_favorites():
     db = await get_db()
     try:
-        rows = await _fetchall(db, "SELECT * FROM favorites ORDER BY created_at DESC")
+        rows = await _fetchall(db, "SELECT * FROM favorites WHERE household_id=? ORDER BY created_at DESC", (hid(),))
         return [dict(r) for r in rows]
     finally:
         await db.close()
@@ -41,14 +42,14 @@ async def add_favorite(body: FavoriteAddRequest):
     try:
         # Idempotent: skip if same name+type already favorited
         existing = await _fetchone(
-            db, "SELECT id FROM favorites WHERE name=? AND type=?", (body.name, body.type)
+            db, "SELECT id FROM favorites WHERE name=? AND type=? AND household_id=?", (body.name, body.type, hid())
         )
         if existing:
             return {"status": "already_exists", "id": existing[0]}
 
         cur = await db.execute(
-            "INSERT INTO favorites (type, ref_id, name, email_alert) VALUES (?,?,?,?)",
-            (body.type, body.ref_id, body.name, int(body.email_alert)),
+            "INSERT INTO favorites (type, ref_id, name, email_alert, household_id) VALUES (?,?,?,?,?)",
+            (body.type, body.ref_id, body.name, int(body.email_alert), hid()),
         )
         await db.commit()
         return {"status": "added", "id": cur.lastrowid}
@@ -60,7 +61,7 @@ async def add_favorite(body: FavoriteAddRequest):
 async def delete_favorite(fav_id: int):
     db = await get_db()
     try:
-        row = await _fetchone(db, "SELECT id FROM favorites WHERE id=?", (fav_id,))
+        row = await _fetchone(db, "SELECT id FROM favorites WHERE id=? AND household_id=?", (fav_id, hid()))
         if not row:
             raise HTTPException(status_code=404, detail="Favorite not found")
         await db.execute("DELETE FROM favorites WHERE id=?", (fav_id,))
@@ -79,7 +80,7 @@ async def get_favorite_matches():
     db = await get_db()
     try:
         favs = await _fetchall(
-            db, "SELECT * FROM favorites WHERE email_alert=1"
+            db, "SELECT * FROM favorites WHERE email_alert=1 AND household_id=?", (hid(),)
         )
         matches = []
         for fav in favs:
@@ -143,7 +144,7 @@ async def simulate_alert(body: dict = {}):
             for r in rows
         ]
 
-        hh = await _fetchone(db, "SELECT suburb FROM household WHERE id=1")
+        hh = await _fetchone(db, "SELECT suburb FROM household WHERE id=?", (hid(),))
         suburb = hh[0] if hh else ""
     finally:
         await db.close()

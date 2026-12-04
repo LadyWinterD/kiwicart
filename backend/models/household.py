@@ -21,3 +21,4 @@ class HouseholdOut(BaseModel):
     lifestyle_tags: List[str]
     meals_per_week: int
     servings: int
+    radius_km: Optional[float] = 5.0  # stores within this distance of the suburb (set via /household/radius)

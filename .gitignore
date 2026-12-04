@@ -19,8 +19,14 @@ frontend/.env.local
 
 # Local database (re-created and seeded on first run)
 backend/data/kiwicart.db
+# Product pictures downloaded by the price crawler
+backend/data/images/
+backend/data/*.db
+backend/*.log
 backend/data/*.db-wal
 backend/data/*.db-shm
+# Database backups made before big changes (they hold family codes; stay on this PC)
+backend/data/*.db.*
 
 # Figma Make export (reference copy only)
 KiwiCart Grocery App/node_modules/

@@ -26,11 +26,11 @@ interface FavoriteMatch {
 }
 
 interface Props {
-  onSimulateAlert: () => void;
-  simulatingAlert: boolean;
+  onSimulateAlert?: () => void;
+  simulatingAlert?: boolean;
 }
 
-export default function FavoritesWatchlist({ onSimulateAlert, simulatingAlert }: Props) {
+export default function FavoritesWatchlist({ onSimulateAlert, simulatingAlert = false }: Props) {
   const [favorites, setFavorites] = useState<Favorite[]>([]);
   const [matches, setMatches] = useState<FavoriteMatch[]>([]);
 
@@ -122,7 +122,8 @@ export default function FavoritesWatchlist({ onSimulateAlert, simulatingAlert }:
         </div>
       ))}
 
-      {/* Simulate alert button */}
+      {/* Simulate alert button (demo only, shown when a handler is passed) */}
+      {onSimulateAlert && (
       <button
         onClick={onSimulateAlert}
         disabled={simulatingAlert}
@@ -138,6 +139,7 @@ export default function FavoritesWatchlist({ onSimulateAlert, simulatingAlert }:
           </>
         )}
       </button>
+      )}
     </div>
   );
 }

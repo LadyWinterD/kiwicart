@@ -1,11 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useCart } from "@/hooks/useCart";
+import { useCart, Strategy } from "@/hooks/useCart";
+import { api } from "@/lib/api";
+import { CART_CHANGED, notifyCartChanged } from "@/hooks/useRecipesInCart";
 import PriceFixModal from "./PriceFixModal";
 import Icon from "@/components/ui/Icon";
 import Photo, { slotFor } from "@/components/ui/Photo";
 import StoreBadge from "@/components/ui/StoreBadge";
+import { branchOf } from "@/components/ui/StorePriceList";
 
 const AISLE_ORDER = ["Produce", "Meat", "Seafood", "Chilled", "Deli", "Pantry", "Pet"];
 
@@ -31,7 +34,7 @@ interface VerifiedPatch {
   verifiedAt: string;
 }
 
-export default function CartChecklist() {
+export default function CartChecklist({ onStartShopping }: { onStartShopping?: () => void } = {}) {
   const {
     items,
     optimize,
@@ -40,9 +43,53 @@ export default function CartChecklist() {
     toggleCheck,
     remove,
     runOptimize,
+    applyStrategy,
+    moveLine,
     checkedCount,
     total,
   } = useCart();
+  const [comparing, setComparing] = useState(false);
+  const [applying, setApplying] = useState<string | null>(null);
+  const [allStores, setAllStores] = useState(false);
+  const [moving, setMoving] = useState<number | null>(null);
+
+  const compareByLine = Object.fromEntries((optimize?.compare ?? []).map((r) => [r.line_id, r]));
+
+  const move = async (itemId: number, storeId: number) => {
+    setMoving(itemId);
+    try {
+      await moveLine(itemId, storeId);
+    } finally {
+      setMoving(null);
+    }
+  };
+
+  // Compare as soon as the cart loads or changes (adds / removes)
+  const lineKey = items.map((i) => i.id).join(",");
+  useEffect(() => {
+    if (!lineKey) return;
+    setComparing(true);
+    runOptimize().catch(() => {}).finally(() => setComparing(false));
+  }, [lineKey, runOptimize]);
+
+  const choose = async (s: Strategy) => {
+    setApplying(s);
+    try {
+      await applyStrategy(s);
+    } finally {
+      setApplying(null);
+    }
+  };
+
+  // Buy the whole cart at one store: every line switches to that store's price
+  const chooseStore = async (storeId: number) => {
+    setApplying(`store-${storeId}`);
+    try {
+      await applyStrategy("store", storeId);
+    } finally {
+      setApplying(null);
+    }
+  };
 
   // Track verified price overrides locally (productId → patch)
   const [verified, setVerified] = useState<Record<number, VerifiedPatch>>({});
@@ -54,13 +101,36 @@ export default function CartChecklist() {
 
   useEffect(() => {
     refresh();
+    // "Buy again" on a past trip (or a + List elsewhere) changes the list
+    window.addEventListener(CART_CHANGED, refresh);
+    return () => window.removeEventListener(CART_CHANGED, refresh);
   }, [refresh]);
+
+  // Everything ticked: after a moment, fold the list into a dated trip
+  const allDone = items.length > 0 && items.every((i) => i.checked);
+  const [folding, setFolding] = useState(false);
+  useEffect(() => {
+    if (!allDone) return;
+    setFolding(true);
+    const t = setTimeout(async () => {
+      try {
+        await api.finishTrip();
+      } catch { /* backend down: keep the list */ }
+      await refresh();
+      setFolding(false);
+      notifyCartChanged();
+    }, 1500);
+    return () => {
+      clearTimeout(t);
+      setFolding(false);
+    };
+  }, [allDone, refresh]);
 
   const groups = groupByAisle(items);
   const savings = optimize?.savings;
 
   if (loading && items.length === 0) {
-    return <div className="p-4 text-sm text-muted">Loading cart…</div>;
+    return <div className="p-4 text-sm text-muted">Loading list…</div>;
   }
 
   if (items.length === 0) {
@@ -69,20 +139,30 @@ export default function CartChecklist() {
         <span className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-brand-soft text-brand">
           <Icon name="fridge" size={28} />
         </span>
-        <p className="text-sm font-bold">Your cart is empty</p>
-        <p className="mt-1 text-xs text-muted">Add a recipe from Discover to get started.</p>
+        <p className="text-sm font-bold">Your shopping list is empty</p>
+        <p className="mt-1 text-xs text-muted">Tap + List on a special in Shop, or add a recipe&apos;s ingredients.</p>
       </div>
     );
   }
 
-  // Item count per store for the split-basket breakdown
-  const storeCounts: Record<string, number> = {};
+  // Item count + cost per store for the split-basket breakdown
+  const splitStores: Record<string, { count: number; total: number }> = {};
   for (const a of optimize?.split_basket?.assignments ?? []) {
-    storeCounts[a.store_name] = (storeCounts[a.store_name] ?? 0) + 1;
+    const s = (splitStores[a.store_name] ??= { count: 0, total: 0 });
+    s.count += 1;
+    s.total += a.price;
   }
+  const active = optimize?.current?.strategy;
+  const oneStop = optimize?.one_stop;
+  const split = optimize?.split_basket;
 
   return (
     <div className="space-y-4">
+      {folding && (
+        <p className="animate-pulse rounded-2xl bg-brand px-4 py-3 text-center text-sm font-extrabold text-white shadow-brand">
+          🎉 All done! Saving this trip…
+        </p>
+      )}
       {/* Smart price comparison */}
       <article className="rounded-2xl border border-line bg-white p-3.5 shadow-card">
         <div className="flex items-center justify-between">
@@ -96,7 +176,7 @@ export default function CartChecklist() {
           </div>
           <div className="text-right">
             <p className="text-lg font-extrabold tabular-nums text-brand-dark">
-              ${total.toFixed(2)}
+              ${(optimize?.current?.total ?? total).toFixed(2)}
             </p>
             <p className="text-[10px] font-semibold text-muted">
               {checkedCount}/{items.length} ticked
@@ -104,52 +184,94 @@ export default function CartChecklist() {
           </div>
         </div>
 
-        {optimize && optimize.one_stop && optimize.split_basket ? (
-          <>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <div className="rounded-xl border border-line bg-[#fbfcfb] p-2.5">
-                <span className="text-[10px] font-bold text-muted">One-stop cheapest</span>
-                <p className="mt-1 text-lg font-extrabold tabular-nums">
-                  ${optimize.one_stop.total.toFixed(2)}
-                </p>
-                <p className="text-[10px] text-[#89938c]">{optimize.one_stop.store_name}</p>
-              </div>
-              <div className="rounded-xl border-[1.5px] border-brand bg-brand-soft p-2.5">
-                <span className="flex items-center gap-1 text-[10px] font-bold text-brand-dark">
-                  Optimal split basket <Icon name="check" size={12} />
-                </span>
-                <p className="mt-1 text-lg font-extrabold tabular-nums text-brand">
-                  ${optimize.split_basket.total.toFixed(2)}
-                </p>
-                <p className="text-[10px] font-semibold text-brand-dark">
-                  {savings && savings.nzd > 0
-                    ? `Save $${savings.nzd.toFixed(2)} · ${savings.flat_whites} flat white${
-                        savings.flat_whites === 1 ? "" : "s"
-                      } ☕`
-                    : "Best price per item"}
-                </p>
-              </div>
-            </div>
+        <p className="mt-3 text-[11px] font-bold text-muted">Where are you shopping? Tap a store.</p>
 
-            {Object.keys(storeCounts).length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-[#edf1ee] pt-2.5">
-                {Object.entries(storeCounts).map(([store, count]) => (
-                  <span key={store} className="flex items-center gap-1.5 text-[11px] text-[#7e8881]">
-                    <StoreBadge store={store} />
-                    {count} item{count === 1 ? "" : "s"}
-                  </span>
-                ))}
+        {oneStop && split && optimize ? (
+          <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {/* One button per store: the whole cart at that store's prices (cheapest first) */}
+            {[...optimize.stores]
+              .sort((a, b) => (a.total_if_chosen ?? a.total) - (b.total_if_chosen ?? b.total))
+              .filter((s, i) => allStores || i < 3 || optimize.current?.store_id === s.store_id)
+              .map((s) => {
+              const on = optimize.current?.store_id === s.store_id;
+              const all = s.missing.length === 0;
+              const pay = s.total_if_chosen ?? s.total;
+              const cheapestStore = optimize.stores.every((x) => (x.total_if_chosen ?? x.total) >= pay);
+              return (
+                <button
+                  key={s.store_id}
+                  type="button"
+                  onClick={() => chooseStore(s.store_id)}
+                  disabled={!!applying}
+                  aria-pressed={on}
+                  className={`rounded-xl border-2 p-2.5 text-left transition ${
+                    on ? "border-brand bg-brand-soft" : "border-line bg-white hover:border-brand/50"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <StoreBadge store={s.store_name} />
+                    {on && <Icon name="check" size={13} className="text-brand" />}
+                  </div>
+                  <p className="mt-1 truncate text-[10px] text-muted">{branchOf(s.store_name)}</p>
+                  <p className="mt-0.5 text-lg font-extrabold tabular-nums">${pay.toFixed(2)}</p>
+                  <p className={`text-[10px] font-bold ${all ? "text-muted" : "text-accent"}`}>
+                    {applying === `store-${s.store_id}`
+                      ? "Switching…"
+                      : !all
+                      ? `${s.missing.length} item${s.missing.length === 1 ? "" : "s"} from another store`
+                      : cheapestStore
+                      ? "Cheapest single store"
+                      : "Has everything"}
+                  </p>
+                </button>
+              );
+            })}
+
+            {/* Cheapest mix of stores */}
+            <button
+              type="button"
+              onClick={() => choose("split")}
+              disabled={!!applying}
+              aria-pressed={active === "split" && optimize.current?.store_id == null}
+              className={`rounded-xl border-2 p-2.5 text-left transition ${
+                active === "split" && optimize.current?.store_id == null
+                  ? "border-brand bg-brand-soft"
+                  : "border-line bg-white hover:border-brand/50"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-extrabold">💰 Cheapest mix</span>
+                {active === "split" && optimize.current?.store_id == null && (
+                  <Icon name="check" size={13} className="text-brand" />
+                )}
               </div>
+              <p className="mt-1 truncate text-[10px] text-muted">
+                {split.store_count} store{split.store_count === 1 ? "" : "s"}
+              </p>
+              <p className="mt-0.5 text-lg font-extrabold tabular-nums text-brand">${split.total.toFixed(2)}</p>
+              <p className="text-[10px] font-bold text-brand-dark">
+                {applying === "split" ? "Switching…" : savings && savings.nzd > 0 ? `Save $${savings.nzd.toFixed(2)}` : "Best price each"}
+              </p>
+            </button>
+            {optimize.stores.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setAllStores((v) => !v)}
+                className="col-span-2 text-left text-xs font-extrabold text-brand sm:col-span-4"
+              >
+                {allStores ? "Fewer stores ▲" : `More stores (${optimize.stores.length - 3}) ▼`}
+              </button>
             )}
-          </>
-        ) : null}
+          </div>
+        ) : (
+          <p className="mt-2 text-center text-xs text-muted">
+            {comparing ? "Comparing prices at your stores…" : "No prices to compare yet."}
+          </p>
+        )}
 
-        <button
-          onClick={runOptimize}
-          className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-brand py-2.5 text-xs font-extrabold text-white shadow-brand transition-opacity hover:opacity-90"
-        >
-          <Icon name="sparkles" size={14} /> Compare Store Prices
-        </button>
+        {active === "custom" && (
+          <p className="mt-2 text-[11px] text-muted">Your list is a mix right now. Tap an option to sort it.</p>
+        )}
       </article>
 
       {/* Aisle groups */}
@@ -157,9 +279,9 @@ export default function CartChecklist() {
         <div className="mb-1 flex items-end justify-between">
           <div>
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#879189]">
-              Optimal in-store route
+              Tap a store under an item to buy it there
             </span>
-            <h2 className="text-base font-extrabold">Shopping checklist</h2>
+            <h2 className="text-base font-extrabold">Your items</h2>
           </div>
           <b className="text-xs text-brand">
             {checkedCount} / {items.length}
@@ -196,10 +318,17 @@ export default function CartChecklist() {
                       {item.checked && <Icon name="check" size={14} />}
                     </button>
 
-                    <Photo
-                      slot={slotFor(item.product_id ?? item.id)}
-                      className="h-14 w-14 flex-none rounded-xl"
-                    />
+                    {item.image_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={item.image_url}
+                        alt=""
+                        loading="lazy"
+                        className="h-14 w-14 flex-none rounded-xl bg-white object-contain"
+                      />
+                    ) : (
+                      <Photo slot={slotFor(item.product_id ?? item.id)} className="h-14 w-14 flex-none rounded-xl" />
+                    )}
 
                     {/* Product info */}
                     <div className="min-w-0 flex-1">
@@ -224,7 +353,50 @@ export default function CartChecklist() {
                           <span className="text-[10px] font-semibold text-info">🧊 freezable</span>
                         )}
                       </div>
-                      <p className="mt-0.5 text-[11px] text-muted">{item.pack_size}</p>
+                      <p className="mt-0.5 text-[11px] text-muted">
+                        {[item.pack_size, item.promo_note].filter(Boolean).join(" · ")}
+                        {item.added_by && (
+                          <span className="ml-1 font-bold text-brand">· added by {item.added_by}</span>
+                        )}
+                      </p>
+
+                      {/* The same item at each of your stores; tap one to buy it there */}
+                      {(() => {
+                        const row = compareByLine[item.id];
+                        if (!row || !optimize?.stores) return null;
+                        return (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {/* the 3 cheapest stores for this item, plus the one it is at now */}
+                            {optimize.stores
+                              .filter((s) => row.options[String(s.store_id)])
+                              .sort((a, b) => row.options[String(a.store_id)].price - row.options[String(b.store_id)].price)
+                              .filter((s, i) => i < 3 || row.current_store_id === s.store_id)
+                              .map((s) => {
+                              const opt = row.options[String(s.store_id)];
+                              const here = row.current_store_id === s.store_id;
+                              const best = row.cheapest_store_id === s.store_id;
+                              return (
+                                <button
+                                  key={s.store_id}
+                                  type="button"
+                                  disabled={here || moving === item.id}
+                                  onClick={() => move(item.id, s.store_id)}
+                                  title={`${opt.product_name}${opt.pack_size ? ` · ${opt.pack_size}` : ""}`}
+                                  className={`flex items-center gap-1 rounded-lg border px-1.5 py-1 text-[11px] font-bold tabular-nums transition ${
+                                    here ? "border-brand bg-brand-soft" : "border-line bg-white hover:border-brand/50"
+                                  } ${best ? "text-brand-dark" : "text-ink"}`}
+                                >
+                                  <StoreBadge store={s.store_name} />
+                                  <span className="text-[10px] font-semibold text-muted">{branchOf(s.store_name)}</span>
+                                  ${opt.price.toFixed(2)}
+                                  {best && <span className="text-[9px] font-extrabold text-brand">CHEAPEST</span>}
+                                  {here && <Icon name="check" size={11} />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
                       {patch && (
                         <span className="mt-1 flex w-max items-center gap-1 rounded-md bg-brand-soft px-1.5 py-1 text-[10px] font-bold text-brand">
                           Verified by neighbor <Icon name="check" size={10} />
@@ -240,21 +412,6 @@ export default function CartChecklist() {
 
                     {/* Actions */}
                     <div className="absolute right-2 top-2 flex items-center gap-1">
-                      {item.product_id && (
-                        <button
-                          onClick={() =>
-                            setFixModal({
-                              productId: item.product_id!,
-                              productName: item.product_name,
-                              currentPrice: displayPrice ?? item.pack_price,
-                            })
-                          }
-                          className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-bold text-[#7e8881] transition-colors hover:bg-brand-soft hover:text-brand"
-                          title="Fix price"
-                        >
-                          <Icon name="edit" size={12} /> Fix
-                        </button>
-                      )}
                       <button
                         onClick={() => remove(item.id)}
                         aria-label={`Remove ${item.product_name}`}
@@ -270,6 +427,25 @@ export default function CartChecklist() {
           </div>
         ))}
       </section>
+
+      {/* Turn the cart into a shopping list (sits above the tab bar) */}
+      {onStartShopping && (
+        <>
+          <div className="h-16" aria-hidden="true" />
+          <div className="fixed inset-x-2 bottom-[86px] z-20 mx-auto max-w-md lg:bottom-4 lg:max-w-3xl">
+            <button
+              type="button"
+              onClick={onStartShopping}
+              className="flex w-full items-center justify-between rounded-2xl bg-brand px-4 py-3 text-white shadow-brand"
+            >
+              <span className="text-[15px] font-extrabold">🛒 Start shopping</span>
+              <span className="text-sm font-bold tabular-nums">
+                {items.length} item{items.length === 1 ? "" : "s"} · ${(optimize?.current?.total ?? total).toFixed(2)} →
+              </span>
+            </button>
+          </div>
+        </>
+      )}
 
       {/* Price Fix Modal */}
       {fixModal && (

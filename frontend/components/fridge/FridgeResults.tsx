@@ -1,18 +1,31 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { FridgeItem } from "./CameraCapture";
 import Icon from "@/components/ui/Icon";
+import { api } from "@/lib/api";
 
-interface MissingIngredient {
+export interface MissingIngredient {
   name: string;
+  quantity?: string;
   on_special: boolean;
   store: string;
+  special_price?: number | null;
 }
 
+/** A dish the AI made up from what is in the fridge (backend POST /fridge/recipes). */
 export interface RecipeMatch {
   recipe_id: number;
   recipe_name: string;
+  description?: string;
+  prep_mins?: number;
+  uses?: string[];
+  steps?: string[];
+  image_url?: string | null;
+  image_kind?: "dish" | "ingredient" | null;
+  image_credit?: string | null;
+  image_link?: string | null;
   match_pct: number;
   mode: "zero_spend" | "one_item_topup" | "needs_shopping";
   missing_ingredients: MissingIngredient[];
@@ -28,8 +41,10 @@ interface MatchResult {
 
 interface Props {
   items: FridgeItem[];
-  onAddMissingToCart?: (recipeId: number) => void;
+  onAddMissingToCart?: (missing: MissingIngredient[]) => Promise<boolean | void> | boolean | void;
   onForwardDeduct?: (fridgeItems: FridgeItem[]) => void;
+  /** Hide the "items detected" card (the page shows its own editable list). */
+  compact?: boolean;
 }
 
 function MatchCard({
@@ -37,14 +52,28 @@ function MatchCard({
   onAdd,
 }: {
   match: RecipeMatch;
-  onAdd?: (id: number) => void;
+  onAdd?: (missing: MissingIngredient[]) => Promise<boolean | void> | boolean | void;
 }) {
+  const [open, setOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState(false);
+
   return (
-    <div className="rounded-2xl border border-line bg-white p-3 shadow-card">
-      <div className="mb-1 flex items-start justify-between gap-2">
-        <span className="text-[13px] font-bold leading-snug">{match.recipe_name}</span>
+    <div className="overflow-hidden rounded-2xl border border-line bg-white shadow-card">
+      <div className="relative h-36 bg-canvas">
+        {match.image_url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={match.image_url}
+            alt={match.recipe_name}
+            loading="lazy"
+            className={`h-full w-full ${match.image_kind === "dish" ? "object-cover" : "object-contain p-3"}`}
+          />
+        ) : (
+          <div className="grid h-full place-items-center text-5xl">🍳</div>
+        )}
         <span
-          className={`flex-none rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+          className={`absolute right-2 top-2 rounded-full px-2 py-0.5 text-[11px] font-extrabold shadow ${
             match.match_pct >= 95
               ? "bg-brand-soft text-brand-dark"
               : match.match_pct >= 75
@@ -54,24 +83,65 @@ function MatchCard({
         >
           {Math.round(match.match_pct)}%
         </span>
+        {added && (
+          <span className="absolute left-2 top-2 rounded-md bg-brand px-2 py-1 text-[10px] font-extrabold text-white shadow">
+            ✓ In cart
+          </span>
+        )}
+        {match.image_credit && (
+          <a
+            href={match.image_link ?? undefined}
+            target="_blank"
+            rel="noreferrer"
+            className="absolute bottom-1 right-1.5 max-w-[70%] truncate rounded bg-black/45 px-1.5 py-0.5 text-[9px] text-white"
+          >
+            {match.image_credit}
+          </a>
+        )}
       </div>
+
+      <div className="p-3">
+      <div className="mb-1 flex items-start justify-between gap-2">
+        <span className="text-[14px] font-extrabold leading-snug">{match.recipe_name}</span>
+        {match.prep_mins ? (
+          <span className="flex flex-none items-center gap-1 text-[11px] font-bold text-muted">
+            <Icon name="clock" size={12} /> {match.prep_mins} min
+          </span>
+        ) : null}
+      </div>
+      {match.description && <p className="mb-2 text-[12px] text-muted">{match.description}</p>}
+
+      {match.uses && match.uses.length > 0 && (
+        <div className="mb-2">
+          <p className="mb-1 text-[11px] text-muted">From your fridge:</p>
+          <div className="flex flex-wrap gap-1">
+            {match.uses.map((u) => (
+              <span key={u} className="rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-bold text-brand-dark">
+                ✓ {u}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {match.missing_ingredients.length > 0 && (
         <div className="mb-2">
           <p className="mb-1 text-[11px] text-muted">Still need:</p>
           <div className="flex flex-wrap gap-1">
             {match.missing_ingredients.map((ing) => (
-              <span
+              <Link
                 key={ing.name}
-                className={`rounded-full px-2 py-0.5 text-[11px] ${
+                href={`/product?${new URLSearchParams({ q: ing.name, need: ing.quantity ?? "" })}`}
+                className={`rounded-full px-2 py-0.5 text-[11px] underline decoration-transparent hover:decoration-current ${
                   ing.on_special
                     ? "bg-brand-soft font-bold text-brand-dark"
                     : "bg-gray-100 font-medium text-gray-600"
                 }`}
               >
                 {ing.name}
-                {ing.on_special && ` 🏷 ${ing.store}`}
-              </span>
+                {ing.quantity && ` · ${ing.quantity}`}
+                {ing.on_special && ` 🏷 ${ing.store}${ing.special_price ? ` $${ing.special_price.toFixed(2)}` : ""}`}
+              </Link>
             ))}
           </div>
         </div>
@@ -83,14 +153,48 @@ function MatchCard({
         </p>
       )}
 
-      {onAdd && match.missing_ingredients.length > 0 && (
-        <button
-          onClick={() => onAdd(match.recipe_id)}
-          className="flex w-full items-center justify-center gap-1 rounded-lg bg-brand py-2 text-xs font-extrabold text-white transition-opacity hover:opacity-90"
-        >
-          <Icon name="plus" size={13} /> Add missing to cart
-        </button>
+      {match.steps && match.steps.length > 0 && (
+        <div className="mb-2">
+          <button
+            type="button"
+            onClick={() => setOpen((o) => !o)}
+            aria-expanded={open}
+            className="text-xs font-extrabold text-brand"
+          >
+            {open ? "Hide steps ▲" : `How to cook (${match.steps.length} steps) ▼`}
+          </button>
+          {open && (
+            <ol className="mt-1.5 list-decimal space-y-1 pl-5 text-[12px] leading-snug text-ink">
+              {match.steps.map((s, i) => (
+                <li key={i}>{s}</li>
+              ))}
+            </ol>
+          )}
+        </div>
       )}
+
+      {onAdd && match.missing_ingredients.length > 0 &&
+        (added ? (
+          <p className="flex w-full items-center justify-center gap-1 rounded-lg bg-brand-soft py-2 text-xs font-extrabold text-brand-dark">
+            <Icon name="check" size={13} /> Added to cart
+          </p>
+        ) : (
+          <button
+            onClick={async () => {
+              setAdding(true);
+              try {
+                if ((await onAdd(match.missing_ingredients)) !== false) setAdded(true);
+              } finally {
+                setAdding(false);
+              }
+            }}
+            disabled={adding}
+            className="flex w-full items-center justify-center gap-1 rounded-lg bg-brand py-2 text-xs font-extrabold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+          >
+            <Icon name="plus" size={13} /> {adding ? "Finding best prices…" : "Add missing to cart"}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -106,7 +210,7 @@ function GroupSection({
   emoji: string;
   color: string;
   matches: RecipeMatch[];
-  onAdd?: (id: number) => void;
+  onAdd?: (missing: MissingIngredient[]) => Promise<boolean | void> | boolean | void;
 }) {
   if (matches.length === 0) return null;
   return (
@@ -123,7 +227,7 @@ function GroupSection({
   );
 }
 
-export default function FridgeResults({ items, onAddMissingToCart, onForwardDeduct }: Props) {
+export default function FridgeResults({ items, onAddMissingToCart, onForwardDeduct, compact = false }: Props) {
   const [view, setView] = useState<"detected" | "result">("detected");
   const [matches, setMatches] = useState<MatchResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -134,10 +238,11 @@ export default function FridgeResults({ items, onAddMissingToCart, onForwardDedu
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/fridge/match", {
+      // Dishes invented from these fridge items (no preset recipe list)
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "/backend"}/fridge/recipes`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fridge_items: editedItems, recipe_ids: [] }),
+        body: JSON.stringify({ fridge_items: editedItems, count: 6 }),
       });
       if (!res.ok) {
         const e = await res.json().catch(() => ({}));
@@ -153,8 +258,15 @@ export default function FridgeResults({ items, onAddMissingToCart, onForwardDedu
     }
   };
 
+  // Save removals too, so the Recipes page uses the corrected fridge list
   const removeItem = (name: string) =>
-    setEditedItems((prev) => prev.filter((i) => i.name !== name));
+    setEditedItems((prev) => {
+      const next = prev.filter((i) => i.name !== name);
+      api
+        .putFridgeItems(next.map((i) => ({ name: i.name, quantity: i.estimated_quantity, shelf_life_days: i.shelf_life_days })))
+        .catch(() => {});
+      return next;
+    });
 
   const nonStaples = editedItems.filter((i) => !i.is_staple);
   const staples = editedItems.filter((i) => i.is_staple);
@@ -164,7 +276,7 @@ export default function FridgeResults({ items, onAddMissingToCart, onForwardDedu
       {/* Detected items panel */}
       {view === "detected" && (
         <>
-          <div className="rounded-2xl border border-line bg-white p-3.5 shadow-card">
+          <div className={compact ? "hidden" : "rounded-2xl border border-line bg-white p-3.5 shadow-card"}>
             <div className="mb-2 flex items-center justify-between">
               <div>
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#89938c]">
@@ -241,7 +353,7 @@ export default function FridgeResults({ items, onAddMissingToCart, onForwardDedu
             {loading ? (
               <>
                 <span className="animate-spin">⏳</span>
-                Finding recipes…
+                Cooking up ideas from your fridge…
               </>
             ) : (
               <>

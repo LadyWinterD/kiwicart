@@ -3,7 +3,9 @@ import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import BottomNav from "@/components/layout/BottomNav";
 import TopNav from "@/components/layout/TopNav";
-import ProfileDrawer from "@/components/layout/ProfileDrawer";
+import LocationPicker from "@/components/layout/LocationPicker";
+import ProfileButton from "@/components/layout/ProfileButton";
+import FamilyGate from "@/components/layout/FamilyGate";
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -43,24 +45,16 @@ export default function RootLayout({
       <body className={`${jakarta.variable} font-sans bg-canvas text-ink min-h-screen`}>
         <div className="relative mx-auto flex min-h-screen max-w-md flex-col bg-canvas lg:max-w-3xl">
           {/* Top bar */}
-          <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-line/90 bg-white/90 px-4 backdrop-blur-md">
-            <div className="flex items-center gap-2.5">
-              <span className="grid h-9 w-9 place-items-center rounded-[11px] bg-brand text-lg font-extrabold text-white shadow-[0_6px_14px_rgba(21,128,61,0.2)]">
-                K
-              </span>
-              <div className="flex flex-col leading-tight">
-                <span className="text-[15px] font-extrabold tracking-tight">KiwiCart AI</span>
-                <span className="text-[10px] font-semibold text-[#8a948d]">
-                  Shop fresh. Spend less.
-                </span>
-              </div>
-            </div>
+          <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-line/90 bg-white/90 px-4 backdrop-blur-md">
+            <LocationPicker />
             <TopNav />
-            <ProfileDrawer />
+            <ProfileButton />
           </header>
 
           {/* Page content */}
-          <main className="flex-1 pb-28 lg:pb-10">{children}</main>
+          <main className="flex-1 pb-28 lg:pb-10">
+            <FamilyGate>{children}</FamilyGate>
+          </main>
 
           {/* Bottom navigation (mobile) */}
           <BottomNav />

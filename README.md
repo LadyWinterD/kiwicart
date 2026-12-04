@@ -115,6 +115,12 @@ D:\Shop\
 └── venv/               Python virtualenv
 ```
 
+## Suburb & nearest stores
+
+The suburb chip in the top bar searches `backend/data/nz_places.json` (fuzzy, so `kilbern` finds Kilbirnie).
+Picking a suburb (`PUT /household/location`) switches to the nearest PAK'nSAVE, Woolworths and New World and reloads their prices.
+Suburb data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0.
+
 ## Add to Home Screen (mobile PWA)
 
 **iPhone Safari**: Open [http://localhost:3000](http://localhost:3000) → Share → **Add to Home Screen**  
@@ -126,9 +132,13 @@ No App Store account required.
 
 The GitHub Actions workflow (`.github/workflows/daily_scrape.yml`) runs every day at 06:00 NZST.  
 It calls `POST /specials/scan` which:
-1. Attempts live fetch from PAK'nSAVE / Woolworths / New World endpoints
-2. Falls back to Gemini-enriching the seeded DB specials if live feeds are blocked
-3. Inserts/updates new specials in `products`
+1. Pulls **real specials** from PAK'nSAVE Kilbirnie, Woolworths Kilbirnie and New World Newtown (`services/live_prices.py`, using the chains' own website APIs)
+2. Deletes a store's sample (seed) products once its real data has arrived
+3. Looks up the real price of every recipe ingredient at all 3 stores (recipe costs, recipe → cart, store comparison)
 4. Matches `email_alert=1` favorites against specials, records them in `favorite_matches`, and emails `ALERT_EMAIL`
+
+The same refresh also runs when the backend starts, if prices are not from today (`LIVE_PRICES=0` turns that off).
+Only if every store is unreachable does it fall back to the seeded sample specials.
+The chain APIs are unofficial and can change; a failing store keeps its last saved prices.
 
 Trigger manually: **Actions → Daily Specials Scrape → Run workflow**

@@ -43,7 +43,7 @@
 ## PHASE 2 — Store & Product Seed (P0)
 
 ### T-020 · Seed Data · P0
-- [x] `seed_stores.json`: PAK'nSAVE Kilbirnie, Woolworths Thorndon, New World Newtown + lat/lng
+- [x] `seed_stores.json`: PAK'nSAVE Kilbirnie, Woolworths Kilbirnie, New World Newtown + lat/lng
 - [x] `seed_recipes.json`: 8 NZ recipes with ingredients, prep_mins, tags, estimated cost
 - [x] `seed.py`: INSERT on first run
 

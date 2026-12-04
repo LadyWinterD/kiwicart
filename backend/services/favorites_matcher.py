@@ -6,7 +6,7 @@ import json
 
 async def match_favorites(db) -> list[dict]:
     """Return one match per favorite (with email_alert=1) whose name appears in a current special."""
-    async with db.execute("SELECT * FROM favorites WHERE email_alert = 1") as cur:
+    async with db.execute("SELECT * FROM favorites WHERE email_alert = 1 AND household_id = 1") as cur:
         favs = await cur.fetchall()
     matches: list[dict] = []
     for fav in favs:

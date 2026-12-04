@@ -1,5 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
+import { api } from "@/lib/api";
+import { MEMBER_CHANGED } from "@/lib/member";
 
 export type LifestyleTag =
   | "kids"
@@ -15,6 +17,8 @@ export interface Household {
   lifestyle_tags: LifestyleTag[];
   meals_per_week: number;
   servings: number;
+  /** stores within this many km of the suburb */
+  radius_km?: number;
 }
 
 const DEFAULT_HOUSEHOLD: Household = {
@@ -52,8 +56,30 @@ export function useHousehold() {
       const latest = readStored();
       if (latest) setHousehold(latest);
     };
+    // The household's area lives on the server (family members share it; a new one starts in Thorndon)
+    const fromServer = () =>
+      api
+        .getHousehold()
+        .then((h) => {
+          const s = h as Partial<Household>;
+          if (!s.suburb) return;
+          const next = {
+            ...(readStored() ?? DEFAULT_HOUSEHOLD),
+            suburb: s.suburb,
+            city: s.city ?? "",
+            radius_km: s.radius_km ?? 5,
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+          setHousehold(next);
+        })
+        .catch(() => {});
+    fromServer();
     window.addEventListener(SYNC_EVENT, onSync);
-    return () => window.removeEventListener(SYNC_EVENT, onSync);
+    window.addEventListener(MEMBER_CHANGED, fromServer);
+    return () => {
+      window.removeEventListener(SYNC_EVENT, onSync);
+      window.removeEventListener(MEMBER_CHANGED, fromServer);
+    };
   }, []);
 
   const updateHousehold = (updates: Partial<Household>) => {
@@ -62,11 +88,7 @@ export function useHousehold() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     window.dispatchEvent(new Event(SYNC_EVENT));
     // Sync to backend (fire-and-forget)
-    fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "/backend"}/household`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(next),
-    }).catch(() => {});
+    api.putHousehold(next).catch(() => {});
   };
 
   const isEmpty =

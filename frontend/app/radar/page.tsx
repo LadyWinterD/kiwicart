@@ -1,256 +1,189 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import DealCard, { Deal } from "@/components/radar/DealCard";
-import FavoritesWatchlist from "@/components/radar/FavoritesWatchlist";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import type { StorePrice } from "@/components/radar/DealCard";
 import Icon from "@/components/ui/Icon";
+import StorePriceList from "@/components/ui/StorePriceList";
 import { api } from "@/lib/api";
+import { notifyCartChanged } from "@/hooks/useRecipesInCart";
+import { FAVORITES_CHANGED, notifyFavoritesChanged } from "@/hooks/useNavBadges";
 
-type Tab = "deals" | "favorites";
-
-interface DigestItem {
+interface Fav {
+  favorite_id: number;
+  catalog_id: number | null;
   name: string;
-  store_name: string;
-  pack_price: number;
-  discount_pct: number;
+  pack_size: string | null;
+  image_url: string | null;
+  prices: StorePrice[];
+  cheapest_store_id: number | null;
+  cheapest_price: number | null;
+  cheapest_catalog_id: number | null;
+  on_special: boolean;
 }
 
-interface AlertResult {
-  simulated: boolean;
-  sent: boolean;
-  provider: string;
-  matches: DigestItem[];
-  matches_count: number;
-  reason?: string;
-  preview?: string;
+async function addCheapest(f: Fav) {
+  if (!f.cheapest_catalog_id || !f.cheapest_store_id) return false;
+  await api.postCartAddDeal(f.cheapest_catalog_id, f.cheapest_store_id);
+  return true;
 }
 
-export default function RadarPage() {
-  const [tab, setTab] = useState<Tab>("deals");
-  const [deals, setDeals] = useState<Deal[]>([]);
-  const [digest, setDigest] = useState<DigestItem[]>([]);
-  const [hearted, setHearted] = useState<Set<string>>(new Set());
-  const [scanning, setScanning] = useState(false);
-  const [scanResult, setScanResult] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [simulatingAlert, setSimulatingAlert] = useState(false);
-  const [alertToast, setAlertToast] = useState<AlertResult | null>(null);
-
-  const loadDeals = useCallback(async () => {
-    setLoading(true);
+function FavRow({ f, onUnheart }: { f: Fav; onUnheart: (id: number) => void }) {
+  const [state, setState] = useState<"idle" | "adding" | "added">("idle");
+  const add = async () => {
+    setState("adding");
     try {
-      const [dealsData, digestData] = await Promise.all([
-        api.getSpecials() as Promise<Deal[]>,
-        api.getSpecialsDigest() as Promise<DigestItem[]>,
-      ]);
-      setDeals(dealsData);
-      setDigest(digestData);
+      if (await addCheapest(f)) {
+        notifyCartChanged();
+        setState("added");
+      } else setState("idle");
     } catch {
-      // backend not running
-    } finally {
-      setLoading(false);
+      setState("idle");
     }
+  };
+  return (
+    <li
+      className={`rounded-2xl border bg-white p-2.5 ${
+        f.on_special ? "border-[#ffdfc5] border-l-4 border-l-accent" : "border-line"
+      }`}
+    >
+      <div className="flex items-center gap-2.5">
+        <Link href={f.catalog_id ? `/product?id=${f.catalog_id}` : `/product?q=${encodeURIComponent(f.name)}`} className="flex min-w-0 flex-1 items-center gap-2.5">
+          <span className="h-11 w-11 flex-none overflow-hidden rounded-lg bg-white">
+            {f.image_url && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={f.image_url} alt="" loading="lazy" className="h-full w-full object-contain" />
+            )}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] font-bold">{f.name}</span>
+            <span className="block truncate text-[11px] text-muted">
+              {f.pack_size}
+              {f.on_special && <b className="ml-1 text-accent">· On special</b>}
+            </span>
+          </span>
+        </Link>
+        <button
+          type="button"
+          onClick={() => onUnheart(f.favorite_id)}
+          aria-label={`Remove ${f.name} from favourites`}
+          className="grid h-8 w-8 flex-none place-items-center rounded-full text-red-500 hover:bg-red-50"
+        >
+          <Icon name="heart" size={16} />
+        </button>
+        <button
+          type="button"
+          onClick={add}
+          disabled={state !== "idle" || !f.cheapest_catalog_id}
+          className="flex-none rounded-lg bg-brand px-2.5 py-2 text-[11px] font-extrabold text-white disabled:bg-brand-soft disabled:text-brand-dark"
+        >
+          {state === "added" ? "✓ On list" : state === "adding" ? "…" : "+ List"}
+        </button>
+      </div>
+      <StorePriceList prices={f.prices} />
+    </li>
+  );
+}
+
+/** Favourites: the things you buy often, with today's price at each of your 3 stores. */
+export default function FavouritesPage() {
+  const [items, setItems] = useState<Fav[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [addingAll, setAddingAll] = useState<"idle" | "adding" | "done">("idle");
+
+  const load = useCallback(() => {
+    api
+      .getFavoritePrices()
+      .then((r) => setItems((r as { items: Fav[] }).items))
+      .catch(() => {})
+      .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
-    loadDeals();
-  }, [loadDeals]);
+    load();
+    window.addEventListener(FAVORITES_CHANGED, load);
+    return () => window.removeEventListener(FAVORITES_CHANGED, load);
+  }, [load]);
 
-  const runLiveScan = async () => {
-    setScanning(true);
-    setScanResult(null);
-    try {
-      const result = await api.postSpecialsScan() as { message: string; chains_live: number };
-      setScanResult(result.message ?? "Scan complete");
-      await loadDeals();
-    } catch {
-      setScanResult("Scan failed — check backend connection");
-    } finally {
-      setScanning(false);
-    }
+  const unheart = async (id: number) => {
+    setItems((prev) => prev.filter((f) => f.favorite_id !== id));
+    await api.deleteFavorite(id).catch(() => {});
+    notifyFavoritesChanged();
   };
 
-  const toggleHeart = async (deal: Deal) => {
-    const key = `item-${deal.id}`;
-    if (hearted.has(key)) {
-      setHearted((prev) => { const n = new Set(prev); n.delete(key); return n; });
-      // Find and delete from API
-      try {
-        const favs = await api.getFavorites() as { id: number; name: string }[];
-        const fav = favs.find((f) => f.name === deal.name);
-        if (fav) await api.deleteFavorite(fav.id);
-      } catch { /* silent */ }
-    } else {
-      setHearted((prev) => new Set(prev).add(key));
-      await api.postFavorite({ type: "item", ref_id: deal.id, name: deal.name }).catch(() => {});
-    }
+  const addAll = async () => {
+    setAddingAll("adding");
+    for (const f of items) await addCheapest(f).catch(() => false);
+    notifyCartChanged();
+    setAddingAll("done");
   };
 
-  const simulateAlert = async () => {
-    setSimulatingAlert(true);
-    try {
-      const res = await fetch("/api/favorites/alert/simulate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      const data: AlertResult = await res.json();
-      setAlertToast(data);
-      setTimeout(() => setAlertToast(null), 8000);
-    } catch {
-      /* silent */
-    } finally {
-      setSimulatingAlert(false);
-    }
-  };
+  const special = items.filter((f) => f.on_special);
+  const normal = items.filter((f) => !f.on_special);
+  const total = items.reduce((s, f) => s + (f.cheapest_price ?? 0), 0);
 
   return (
     <div className="px-4 pb-4 pt-4">
-      {/* Alert simulate toast */}
-      {alertToast && (
-        <div className="pointer-events-none fixed inset-x-0 top-20 z-50 flex justify-center px-4">
-          <div className="pointer-events-auto w-full max-w-sm rounded-2xl bg-accent px-4 py-3 text-sm font-bold text-white shadow-xl">
-            <div className="mb-1 flex items-center justify-between">
-              <span>📬 Deal Alert Simulated!</span>
-              <button
-                onClick={() => setAlertToast(null)}
-                aria-label="Dismiss"
-                className="ml-3 text-white/70 hover:text-white"
-              >
-                ×
-              </button>
-            </div>
-            <p className="text-xs font-medium text-orange-50">
-              {alertToast.sent
-                ? `✓ Email sent via ${alertToast.provider} to demo@kiwicart.app`
-                : `In-app only (add RESEND_API_KEY to send real email)`}
-            </p>
-            <p className="mt-0.5 text-xs font-medium text-orange-50">
-              {alertToast.matches_count} deal{alertToast.matches_count !== 1 ? "s" : ""} matched your watchlist
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* Header */}
-      <header className="flex items-center justify-between">
-        <div>
-          <p className="text-[11px] font-extrabold uppercase tracking-wide text-brand">
-            Wellington · live specials
-          </p>
-          <h1 className="text-xl font-extrabold leading-tight">Daily Deal Radar</h1>
-        </div>
-        <span className="grid h-10 w-10 place-items-center rounded-full border border-[#fed7aa] bg-accent-soft text-accent">
-          <Icon name="radar" size={20} />
-        </span>
+      <header>
+        <p className="text-[11px] font-extrabold uppercase tracking-wide text-brand">Favourites</p>
+        <h1 className="text-xl font-extrabold leading-tight">Things you buy often</h1>
       </header>
 
-      {/* Live scan */}
-      <button
-        onClick={runLiveScan}
-        disabled={scanning}
-        className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand text-xs font-extrabold text-white shadow-brand transition-opacity hover:opacity-90 disabled:opacity-60"
-      >
-        {scanning ? (
-          <>
-            <span className="animate-spin">⏳</span> Scanning 3 stores…
-          </>
-        ) : (
-          <>
-            ⚡ Run Live Deal Scan
-          </>
-        )}
-      </button>
-
-      {scanResult && (
-        <p className="mt-2 rounded-lg bg-brand-soft px-3 py-2 text-xs font-bold text-brand-dark">
-          ✓ {scanResult}
-        </p>
-      )}
-
-      {/* Digest banner */}
-      {digest.length > 0 && !scanning && (
-        <article className="mt-3 rounded-2xl border border-[#ffdfc5] border-l-4 border-l-accent bg-accent-soft p-3">
-          <span className="text-[10px] font-extrabold uppercase tracking-wider text-accent">
-            Daily deal digest · top {digest.length}
+      {loading ? (
+        <p className="py-10 text-center text-sm text-muted">Loading…</p>
+      ) : items.length === 0 ? (
+        <div className="mt-4 rounded-2xl border border-dashed border-[#cfe8d7] bg-white px-4 py-10 text-center">
+          <span className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-brand-soft text-brand">
+            <Icon name="heart" size={26} />
           </span>
-          <div className="no-scrollbar -mx-1 mt-2 flex gap-2 overflow-x-auto px-1 pb-0.5">
-            {digest.map((d, i) => (
-              <div
-                key={i}
-                className="flex-none rounded-xl border border-[#ffdfc5] bg-white px-3 py-2 text-xs"
-              >
-                <p className="max-w-[140px] truncate font-bold">{d.name}</p>
-                <p className="mt-0.5 font-extrabold text-accent">-{d.discount_pct}%</p>
-              </div>
-            ))}
-          </div>
-        </article>
-      )}
+          <p className="text-sm font-bold">No favourites yet</p>
+          <p className="mx-auto mt-1 max-w-xs text-xs text-muted">
+            Tap ♥ on things you buy often. They show up here with the price at each store.
+          </p>
+          <Link href="/" className="mt-3 inline-block rounded-xl bg-brand px-4 py-2 text-sm font-extrabold text-white">
+            Browse the shop
+          </Link>
+        </div>
+      ) : (
+        <>
+          <button
+            type="button"
+            onClick={addAll}
+            disabled={addingAll !== "idle"}
+            className="mt-3 flex w-full items-center justify-between rounded-2xl bg-brand px-4 py-3 text-white shadow-brand disabled:opacity-80"
+          >
+            <span className="text-[14px] font-extrabold">
+              {addingAll === "done"
+                ? "✓ All added to your list"
+                : addingAll === "adding"
+                  ? "Adding…"
+                  : `+ Add all ${items.length} to list`}
+            </span>
+            <span className="text-sm font-bold tabular-nums">${total.toFixed(2)}</span>
+          </button>
 
-      {/* Sub-tabs */}
-      <div
-        role="tablist"
-        className="mt-4 grid grid-cols-2 gap-1 rounded-2xl border border-line bg-white p-1 shadow-card"
-      >
-        <button
-          role="tab"
-          aria-selected={tab === "deals"}
-          onClick={() => setTab("deals")}
-          className={`rounded-xl py-2.5 text-xs font-extrabold transition-colors ${
-            tab === "deals" ? "bg-brand text-white shadow-brand" : "text-[#667168] hover:text-brand"
-          }`}
-        >
-          🏷 Today&apos;s Deals {deals.length > 0 && `(${deals.length})`}
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === "favorites"}
-          onClick={() => setTab("favorites")}
-          className={`rounded-xl py-2.5 text-xs font-extrabold transition-colors ${
-            tab === "favorites" ? "bg-brand text-white shadow-brand" : "text-[#667168] hover:text-brand"
-          }`}
-        >
-          ❤ My Watchlist
-        </button>
-      </div>
-
-      {/* Deals tab */}
-      {tab === "deals" && (
-        <div className="mt-4">
-          {loading && <p className="py-8 text-center text-sm text-muted">Loading deals…</p>}
-          {!loading && deals.length === 0 && (
-            <div className="rounded-2xl border border-dashed border-[#cfe8d7] bg-white px-4 py-10 text-center">
-              <span className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-brand-soft text-brand">
-                <Icon name="radar" size={28} />
-              </span>
-              <p className="text-sm font-bold">No deals yet</p>
-              <p className="mt-1 text-xs text-muted">
-                Tap ⚡ Run Live Deal Scan to fetch today&apos;s specials.
-              </p>
-            </div>
+          {special.length > 0 && (
+            <section className="mt-4">
+              <h2 className="mb-1.5 text-[11px] font-extrabold uppercase tracking-[0.1em] text-accent">On special now</h2>
+              <ul className="space-y-2">
+                {special.map((f) => (
+                  <FavRow key={f.favorite_id} f={f} onUnheart={unheart} />
+                ))}
+              </ul>
+            </section>
           )}
-          <div className="grid grid-cols-2 gap-3">
-            {deals.map((deal) => (
-              <DealCard
-                key={deal.id}
-                deal={deal}
-                hearted={hearted.has(`item-${deal.id}`)}
-                onHeart={toggleHeart}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Favorites tab */}
-      {tab === "favorites" && (
-        <div className="mt-4">
-          <FavoritesWatchlist
-            onSimulateAlert={simulateAlert}
-            simulatingAlert={simulatingAlert}
-          />
-        </div>
+          {normal.length > 0 && (
+            <section className="mt-4">
+              <h2 className="mb-1.5 text-[11px] font-extrabold uppercase tracking-[0.1em] text-muted">Normal price</h2>
+              <ul className="space-y-2">
+                {normal.map((f) => (
+                  <FavRow key={f.favorite_id} f={f} onUnheart={unheart} />
+                ))}
+              </ul>
+            </section>
+          )}
+          <p className="mt-3 text-center text-[11px] text-muted">+ List adds the cheapest store. Prices update daily.</p>
+        </>
       )}
     </div>
   );

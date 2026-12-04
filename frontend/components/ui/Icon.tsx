@@ -12,7 +12,12 @@ export type IconName =
   | "user"
   | "bell"
   | "edit"
-  | "plus";
+  | "plus"
+  | "pin"
+  | "home"
+  | "chevron-down"
+  | "x"
+  | "cart";
 
 const PATHS: Record<IconName, ReactNode> = {
   sparkles: (
@@ -72,6 +77,22 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   plus: <path d="M12 5v14M5 12h14" />,
+  pin: (
+    <>
+      <path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21Z" />
+      <circle cx="12" cy="9.5" r="2.5" />
+    </>
+  ),
+  home: <path d="M3 11 12 4l9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1v-9Z" />,
+  "chevron-down": <path d="m6 9 6 6 6-6" />,
+  x: <path d="M6 6l12 12M18 6 6 18" />,
+  cart: (
+    <>
+      <path d="M3 4h2l2.4 11h10.2L20 7H6.2" />
+      <circle cx="9.5" cy="19.5" r="1.5" />
+      <circle cx="16.5" cy="19.5" r="1.5" />
+    </>
+  ),
 };
 
 interface Props {

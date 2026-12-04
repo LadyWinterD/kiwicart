@@ -1,11 +1,13 @@
 """
 Weekly specials scraper.
 
-Strategy (demo-safe):
-1. Try to fetch real specials JSON feeds from each chain.
-2. If a chain's endpoint fails (network, auth, 403) → enrich the seeded DB specials
-   with Gemini AI filtering instead, so live demos never show empty results.
-3. Gemini AI filter: strips pseudo-discounts, tags items by lifestyle/household category.
+Strategy:
+1. Fetch real specials from each store through services/live_prices.py
+   (Woolworths, PAK'nSAVE and New World website APIs).
+2. Once a store answers, its sample (seed) products are deleted, so only real
+   prices remain. A store that fails keeps the data it already had.
+3. Only if every store fails do we refresh the seeded sample specials (offline demo).
+4. Optional Gemini pass tags items by lifestyle and estimates shelf life.
 """
 from __future__ import annotations
 
@@ -15,32 +17,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-import httpx
 from dotenv import load_dotenv
 
-load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+from services.live_prices import cost_for, fetch_specials, guess_shelf_life, match_key, search_many
 
-# ── Chain feed URLs (public endpoints; may require cookie/token in production) ──
-CHAIN_FEEDS: list[dict[str, Any]] = [
-    {
-        "store_key": "paknsave",
-        "display_name": "PAK'nSAVE",
-        "url": "https://www.paknsave.co.nz/CommonApi/PageContent/GetCategories",
-        "params": {"categoryUrlSlug": "specials"},
-    },
-    {
-        "store_key": "woolworths",
-        "display_name": "Woolworths",
-        "url": "https://www.woolworths.co.nz/api/2/page/catalogue",
-        "params": {},
-    },
-    {
-        "store_key": "newworld",
-        "display_name": "New World",
-        "url": "https://www.newworld.co.nz/CommonApi/PageContent/GetCategories",
-        "params": {"categoryUrlSlug": "specials"},
-    },
-]
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 _FILTER_SCHEMA = {
     "type": "object",
@@ -86,8 +67,9 @@ async def _gemini_filter(raw_items: list[dict]) -> list[dict]:
     try:
         from google import genai
         from google.genai import types as genai_types
+        from services.gemini import GEMINI_MODEL
 
-        client = genai.Client(api_key=api_key)
+        client = genai.Client(api_key=api_key, http_options=genai_types.HttpOptions(timeout=60_000))
         compact = json.dumps(
             [{"name": i.get("name", i.get("product_name", "")),
               "discount": i.get("discount_pct", 0)}
@@ -102,7 +84,7 @@ async def _gemini_filter(raw_items: list[dict]) -> list[dict]:
             "Return JSON only."
         )
         resp = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model=GEMINI_MODEL,
             contents=[prompt],
             config=genai_types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -123,48 +105,224 @@ async def _gemini_filter(raw_items: list[dict]) -> list[dict]:
         return raw_items
 
 
-async def fetch_chain_specials(chain: dict[str, Any]) -> list[dict]:
-    """Attempt to fetch real specials from a chain endpoint."""
-    try:
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-            headers = {
-                "User-Agent": "KiwiCartAI/1.0 (demo)",
-                "Accept": "application/json",
-            }
-            resp = await client.get(chain["url"], params=chain.get("params", {}), headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
-            # Try to extract a product list from common response shapes
-            products = (
-                data.get("products")
-                or data.get("items")
-                or data.get("specials")
-                or (data if isinstance(data, list) else [])
-            )
-            return products[:40] if isinstance(products, list) else []
-    except Exception as e:
-        print(f"[scraper] {chain['display_name']} fetch failed: {e}")
-        return []
+async def _stores(db) -> list[dict]:
+    async with db.execute("SELECT id, name, suburb, ext_id FROM stores WHERE mine(id) ORDER BY id") as cur:
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def upsert_live_product(db, store_id: int, item: dict, match_key: str | None = None,
+                              tags: list | None = None, shelf: int | None = None,
+                              freezable: bool | None = None) -> int:
+    """Insert/update one live product row (keyed by store_id + ext_id). Returns its id."""
+    if shelf is None or freezable is None:
+        g_shelf, g_freeze = guess_shelf_life(item.get("category") or "", item.get("name") or "")
+        shelf = g_shelf if shelf is None else shelf
+        freezable = g_freeze if freezable is None else freezable
+    today = date.today().isoformat()
+    async with db.execute(
+        "SELECT id, match_key FROM products WHERE store_id=? AND ext_id=?",
+        (store_id, item["ext_id"]),
+    ) as cur:
+        row = await cur.fetchone()
+    vals = (
+        item["name"], item.get("brand"), item.get("category"), item.get("aisle"),
+        item["unit_price"], item["pack_price"], item.get("pack_size"),
+        int(bool(item.get("is_special"))), item.get("discount_pct"), item.get("special_ends"),
+        shelf, int(bool(freezable)), json.dumps(tags or []), today,
+        item.get("was_price"), item.get("promo_note"), item.get("image_url"), item.get("unit_label"),
+    )
+    cols = ("name, brand, category, aisle, unit_price, pack_price, pack_size, is_special, "
+            "discount_pct, special_ends, shelf_life_days, is_freezable, lifestyle_tags, scraped_at, "
+            "was_price, promo_note, image_url, unit_label")
+    if row:
+        sets = ", ".join(f"{c.strip()} = ?" for c in cols.split(","))
+        await db.execute(
+            f"UPDATE products SET {sets}, match_key = COALESCE(?, match_key), "
+            "verified_price = NULL, verified_at = NULL WHERE id = ?",
+            (*vals, match_key, row["id"]),
+        )
+        return row["id"]
+    cur = await db.execute(
+        f"INSERT INTO products (store_id, {cols}, source, ext_id, match_key) "
+        f"VALUES (?, {', '.join('?' * len(vals))}, 'live', ?, ?)",
+        (store_id, *vals, item["ext_id"], match_key),
+    )
+    return cur.lastrowid
+
+
+async def _drop_seed_products(db, store_id: int) -> int:
+    """Remove the sample (fake) products of a store once real data has arrived."""
+    async with db.execute(
+        "SELECT id FROM products WHERE store_id=? AND COALESCE(source,'seed')='seed'", (store_id,)
+    ) as cur:
+        ids = [r[0] for r in await cur.fetchall()]
+    if not ids:
+        return 0
+    marks = ",".join("?" * len(ids))
+    await db.execute(f"DELETE FROM cart_items WHERE product_id IN ({marks})", ids)
+    await db.execute(f"DELETE FROM price_corrections WHERE product_id IN ({marks})", ids)
+    await db.execute(f"DELETE FROM products WHERE id IN ({marks})", ids)
+    return len(ids)
+
+
+async def run_live_scrape(db, limit_per_store: int | None = None,
+                          with_ingredients: bool = True) -> dict[str, Any] | None:
+    """
+    Pull real specials from every store. Returns None when no store answered,
+    so the caller can fall back to the sample data.
+    """
+    limit = limit_per_store or int(os.environ.get("LIVE_SPECIALS_PER_STORE", "120"))
+    stores = await _stores(db)
+    results = await fetch_specials(stores, limit)
+    live_ok = {sid: items for sid, items in results.items() if items}
+    if not live_ok:
+        return None
+
+    # Optional Gemini pass for lifestyle tags / shelf life (skipped without a real key)
+    flat = [dict(i, _store=sid) for sid, items in live_ok.items() for i in items]
+    enriched = await _gemini_filter(flat) if _has_gemini_key() else flat
+    filtered_out = 0
+    inserted = 0
+    removed_seed = 0
+    seen: dict[int, list[str]] = {}
+    for item in enriched:
+        # These are the chains' own promo prices, so they are kept even if Gemini
+        # calls one "not genuine"; we only count it.
+        if item.get("is_genuine_deal") is False:
+            filtered_out += 1
+        tags = [t for t in (item.get("lifestyle_tags") or []) if t != "general"]
+        await upsert_live_product(
+            db, item["_store"], item, tags=tags,
+            shelf=item.get("shelf_life_days") if _has_gemini_key() else None,
+            freezable=item.get("is_freezable") if _has_gemini_key() else None,
+        )
+        inserted += 1
+
+        seen.setdefault(item["_store"], []).append(item["ext_id"])
+
+    today = date.today().isoformat()
+    for sid in live_ok:
+        # Specials-feed rows of this store missing from today's feed are no longer on special.
+        # (Rows found by ingredient search carry a match_key and are refreshed on lookup.)
+        ext_ids = seen.get(sid, [])
+        marks = ",".join("?" * len(ext_ids)) or "''"
+        await db.execute(
+            f"""UPDATE products SET is_special = 0, discount_pct = NULL, was_price = NULL, promo_note = NULL
+                WHERE store_id = ? AND source = 'live' AND is_special = 1 AND match_key IS NULL
+                  AND ext_id NOT IN ({marks})""",
+            (sid, *ext_ids),
+        )
+        removed_seed += await _drop_seed_products(db, sid)
+    await db.commit()
+
+    # Real prices for every recipe ingredient (recipe costs, recipe -> cart)
+    ingredients_priced = 0
+    if with_ingredients:
+        try:
+            priced = await price_ingredients(db, await recipe_needs(db), force=True)
+            ingredients_priced = sum(1 for rows in priced.values() if rows)
+        except Exception as e:
+            print(f"[scraper] ingredient pricing failed: {e}")
+
+    fav = await check_favorites_and_alert(db)
+    return {
+        "chains_live": len(live_ok),
+        "chains_failed": [s["name"] for s in stores if s["id"] not in live_ok],
+        "items_upserted": inserted,
+        "items_inserted": inserted,
+        "items_updated": 0,
+        "filtered_out": filtered_out,
+        "sample_products_removed": removed_seed,
+        "ingredients_priced": ingredients_priced,
+        "favorite_matches": fav["matches"],
+        "alerts_sent": fav["alerts_sent"],
+        "today": today,
+    }
+
+
+async def recipe_needs(db, recipe_id: int | None = None) -> dict[str, str]:
+    """{ingredient_name: quantity} for non-staple ingredients (one recipe or all)."""
+    sql = "SELECT ingredient_name, quantity FROM recipe_ingredients WHERE is_staple = 0"
+    params: tuple = ()
+    if recipe_id is not None:
+        sql += " AND recipe_id = ?"
+        params = (recipe_id,)
+    async with db.execute(sql + " ORDER BY id", params) as cur:
+        rows = await cur.fetchall()
+    needs: dict[str, str] = {}
+    for name, qty in rows:
+        needs.setdefault(name, qty or "")
+    return needs
+
+
+async def price_ingredients(db, needs: dict[str, str], force: bool = False) -> dict[str, list[dict]]:
+    """
+    Real price of each ingredient at every store.
+    Returns {ingredient_name: [{product_id, store_id, cost, ...}]} cheapest first.
+    Uses today's saved lookups unless force=True; otherwise searches the stores live.
+    """
+    stores = await _stores(db)
+    today = date.today().isoformat()
+    todo: list[str] = []
+    for name in needs:
+        if force:
+            todo.append(name)
+            continue
+        async with db.execute(
+            "SELECT COUNT(DISTINCT store_id) FROM products WHERE match_key = ? AND scraped_at >= ?",
+            (match_key(name), today),
+        ) as cur:
+            if (await cur.fetchone())[0] < len(stores):
+                todo.append(name)
+
+    if todo:
+        live = await search_many(stores, todo, {n: needs[n] for n in todo})
+        for name in todo:
+            key = match_key(name)
+            for sid, hit in (live.get(name) or {}).items():
+                # forget the old pick (it may have been a bad match), then save today's
+                await db.execute(
+                    "UPDATE products SET match_key = NULL WHERE store_id = ? AND match_key = ?",
+                    (sid, key),
+                )
+                if hit:
+                    await upsert_live_product(db, sid, hit, match_key=key)
+        await db.commit()
+
+    out: dict[str, list[dict]] = {}
+    for name, qty in needs.items():
+        async with db.execute(
+            """SELECT id, store_id, name, pack_price, unit_price, pack_size, unit_label, ext_id
+               FROM products WHERE match_key = ?""",
+            (match_key(name),),
+        ) as cur:
+            rows = [dict(r) for r in await cur.fetchall()]
+        for r in rows:
+            r["product_id"] = r["id"]
+            r["cost"] = cost_for(r, qty)
+        out[name] = sorted(rows, key=lambda r: r["cost"])
+    return out
+
+
+def _has_gemini_key() -> bool:
+    k = os.environ.get("GEMINI_API_KEY", "")
+    return bool(k) and not k.startswith("your")
 
 
 async def run_full_scrape(db) -> dict[str, Any]:
     """
     Main scrape entry point.
-    Tries live feeds → falls back to enriching seeded DB products.
-    Returns summary: {chains_live, items_upserted, filtered_out}.
+    Real specials from the chains' APIs first; only if every store fails do we
+    fall back to refreshing the seeded sample specials.
     """
+    live = await run_live_scrape(db)
+    if live is not None:
+        return live
+
     chains_live = 0
     all_raw: list[dict] = []
 
-    for chain in CHAIN_FEEDS:
-        items = await fetch_chain_specials(chain)
-        if items:
-            chains_live += 1
-            for item in items:
-                item["_chain"] = chain["display_name"]
-            all_raw.extend(items)
-
-    # Always enrich seeded specials from DB (guarantees demo data)
+    # Fallback: enrich seeded specials from DB (keeps the demo working offline)
     async with db.execute(
         """SELECT p.id, p.name, p.pack_price, p.unit_price, p.pack_size,
                   p.discount_pct, p.shelf_life_days, p.is_freezable, p.lifestyle_tags,
@@ -297,7 +455,7 @@ def _norm_key(s: str) -> str:
 
 
 async def _store_id_map(db) -> dict[str, int]:
-    async with db.execute("SELECT id, name FROM stores") as cur:
+    async with db.execute("SELECT id, name FROM stores WHERE mine(id)") as cur:
         rows = await cur.fetchall()
     return {_norm_key(r["name"]): r["id"] for r in rows}
 

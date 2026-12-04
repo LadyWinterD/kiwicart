@@ -62,7 +62,9 @@ def split_basket_optimal(cart_products: list[dict[str, Any]]) -> dict[str, Any]:
         variants = item.get("variants", [])
         if not variants:
             continue
-        cheapest = min(variants, key=lambda v: v["unit_price"])
+        # Totals are sums of pack prices, so pick on pack price too; otherwise a
+        # big cheap-per-100g pack "wins" and the split basket costs more.
+        cheapest = min(variants, key=lambda v: (v["pack_price"], v["unit_price"]))
         assignments.append(
             {
                 "product_name": item["product_name"],

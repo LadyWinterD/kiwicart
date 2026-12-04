@@ -1,144 +1,65 @@
-# KiwiCart AI 🛒
+# KiwiCart 🛒🧟
 
-**Smart NZ Grocery Deal Radar & Fridge-to-Cart Optimizer**
+**Every supermarket in New Zealand, stitched into one shopping list.**
 
-PAK'nSAVE · Woolworths · New World — Wellington pre-seeded, fully offline-capable demo.
+KiwiCart compares the real price of a product at every PAK'nSAVE, Woolworths and New World
+near you, with each store's own price, address and distance. It was built for
+**Kiroween 2026 (Frankenstein category)** with [Kiro](https://kiro.dev).
 
----
+- Live app: [power-e.tail39a954.ts.net:8443](https://power-e.tail39a954.ts.net:8443) (runs on the author's PC, so it may be offline at times)
+- Hackathon write-up: [KIROWEEN.md](KIROWEEN.md)
+- Kiro specs and steering: [`.kiro/`](.kiro)
 
-## Quick Start
+## What it does
 
-### 1 · Backend (FastAPI + SQLite)
+| Page | What you get |
+|---|---|
+| **Home** | Search or browse 9 categories. Each product shows its cheapest store in your area, and every other store's price, address and distance. |
+| **Recipes** | 100 recipes priced at your stores. Filter by cuisine, diet, effort, budget, or "only dishes with special prices". Tap an ingredient to pick the product. |
+| **Shopping list** | One list for the whole family. Buy everything at one store or at the cheapest mix. Tick items off; a finished list folds into a dated trip you can buy again. |
+| **Favourites** | The things you buy often, with today's price at each store and "add all to list". |
+| **My household** | Suburb, distance (2–20 km, default 5), which stores you go to, and a 6-letter family code to share the list. No sign-in. |
+
+## The monster's parts
+
+| Part | Job |
+|---|---|
+| PAK'nSAVE + New World website API (Foodstuffs) | Products and per-store prices, guest token + paged search |
+| Woolworths website API | Products and per-store prices, pick-up store session |
+| Local SQLite price database | 388 stores, ~68,000 products, ~5.3 million store prices; one product row per chain group, one price row per store, history only when a price changes |
+| Crawler (`backend/services/price_db.py`) | Specials daily, every product twice a week, stores that people use first, slows down on 429/403 |
+| OpenStreetMap place list | Suburb search and store distances |
+| TheMealDB + USDA MyPlate | The 100-recipe library, tidied once by Gemini |
+| FastAPI | API, households, areas, matching the same product across chains |
+| Next.js 14 PWA | Mobile-first UI |
+| Tailscale Funnel | Public HTTPS link to a PC at home |
+
+## Run it
 
 ```bash
-cd D:\Shop\backend
-python -m venv ..\venv          # already done if you followed Phase 0
-..\venv\Scripts\activate        # Windows PowerShell
+# backend (Python 3.12)
+cd backend
+python -m venv ../venv && ../venv/Scripts/activate      # Windows; use bin/activate elsewhere
 pip install -r requirements.txt
+copy .env.example .env                                   # GEMINI_API_KEY is only needed to rebuild the recipe library
+uvicorn main:app --host 127.0.0.1 --port 8000            # first start crawls the stores (hours for all of NZ)
 
-# Copy and fill in secrets
-copy .env.example .env
-# Edit .env — set GEMINI_API_KEY (required for P1/P2 AI features)
-#              set RESEND_API_KEY (optional — email alerts)
-
-# Seed the database (stores, recipes, 60 sample products)
-python seed.py
-
-# Start the server
-uvicorn main:app --reload --host 127.0.0.1 --port 8000
-```
-
-API: [http://localhost:8000](http://localhost:8000)  
-Interactive docs: [http://localhost:8000/docs](http://localhost:8000/docs)
-
-### 2 · Frontend (Next.js 14 PWA)
-
-```bash
-cd D:\Shop\frontend
+# frontend
+cd frontend
 npm install
-npm run dev
+npm run build && npm run start -- -H 127.0.0.1 -p 3000
 ```
 
-App: [http://localhost:3000](http://localhost:3000)
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The browser talks to the backend through Next's `/backend` proxy.
 
----
+- `KIWICART_REGIONS=wellington` crawls only Wellington (faster first start); the default `nz` crawls the whole country.
+- Crawl now: `python -m services.price_db specials` (or `full`) from `backend/`.
+- The supermarket APIs are unofficial and can change. Requests are paced to be gentle.
 
-## Environment Variables
+## Data and credits
 
-| Variable | Required | Purpose |
-|---|---|---|
-| `GEMINI_API_KEY` | **P1/P2** | Fridge scanner, shelf-tag verifier, specials filter · [Get free key](https://aistudio.google.com/app/apikey) |
-| `RESEND_API_KEY` | Optional | Real deal-alert emails · [resend.com](https://resend.com) free tier |
-| `BREVO_API_KEY` | Optional | Brevo fallback email provider |
-| `ALERT_EMAIL` | Optional | Recipient of automatic favorite-match alerts after each scrape (matches are still recorded without it) |
-| `BACKEND_URL` | GitHub Secret | Public backend URL the daily workflow POSTs to (`/specials/scan`). Workflow warns and skips if unset |
-| `NEXT_PUBLIC_API_URL` | Optional | Backend URL (default: `http://localhost:8000`) |
-
----
-
-## Demo Script (Hackathon Pitch)
-
-### Setup (30 s)
-1. Start backend: `uvicorn main:app --reload`
-2. Start frontend: `npm run dev`
-3. Open [http://localhost:3000](http://localhost:3000) on mobile browser → **Add to Home Screen**
-
-### Live Demo Flow
-
-**1 · Household Profile** (top-right 👤)
-- Enter suburb: `Kilbirnie`, city: `Wellington`
-- Toggle **Loyalty Card Pricing** ON
-- Select lifestyle tags: `👶 Kids` + `💪 Fitness`
-- Slide meals/week to 5
-
-**2 · Discover tab** 🍽️
-- Type "quick dinner under $15" → AI returns ranked recipes
-- Select **Butter Chicken** → see "1 ingredient on special today" badge
-- Tap **+ Add ingredients to cart**
-
-**3 · Deal Radar tab** ⚡
-- Header button **⚡ Run Live Deal Scan** → scrape + Gemini filter
-- Scroll deals — see `🧊 Buy 2 extra — locks in savings` on lamb chops
-- Heart 🤍 two deals → switch to **❤️ My Watchlist**
-- Tap **📬 Simulate Tomorrow's Deal Alert** → toast appears (email sent if key set)
-
-**4 · Fridge & Cart tab** 🧊
-- Sub-tab **📷 Fridge Scanner** → tap **Scan My Fridge** → take/upload a fridge photo
-- Gemini detects items in ~1.5 s → editable chips appear with shelf-life colour dots
-- Tap **🍳 What can I make now?** → see Zero-Spend / 1-Item Top-Up / Needs Shopping groups
-- Switch to **🛒 Cart & Checklist**
-- Tap **⚡ Compare Store Prices** → one-stop vs split-basket NZD + ☕ flat whites saved
-- Tap **✏️** on any item → fix price manually or snap shelf tag for Gemini Vision verification
-
----
-
-## Project Structure
-
-```
-D:\Shop\
-├── frontend/           Next.js 14 App Router + Tailwind PWA
-│   ├── app/
-│   │   ├── discover/   Meal assistant + SpecialsGenerator
-│   │   ├── fridge/     Camera scanner + Cart checklist
-│   │   └── radar/      Deal radar + Favorites watchlist
-│   └── components/
-│       ├── discover/   ChatWidget, MenuCard, SpecialsGenerator
-│       ├── fridge/     CameraCapture, FridgeResults, CartChecklist, PriceFixModal
-│       ├── radar/      DealCard, FavoritesWatchlist
-│       └── layout/     BottomNav, ProfileDrawer
-├── backend/            Python FastAPI
-│   ├── routers/        household, specials, recipes, fridge, cart, favorites, prices
-│   ├── services/       gemini, scraper, optimizer, shelf_life, email_alert
-│   ├── data/           kiwicart.db, seed_stores.json, seed_recipes.json
-├── .github/
-│   └── workflows/      daily_scrape.yml (06:00 NZST cron)
-└── venv/               Python virtualenv
-```
-
-## Suburb & nearest stores
-
-The suburb chip in the top bar searches `backend/data/nz_places.json` (fuzzy, so `kilbern` finds Kilbirnie).
-Picking a suburb (`PUT /household/location`) switches to the nearest PAK'nSAVE, Woolworths and New World and reloads their prices.
 Suburb data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0.
+Recipes from [TheMealDB](https://www.themealdb.com) and USDA MyPlate Kitchen (public domain), credited on each card.
+Prices belong to the supermarkets; KiwiCart is not affiliated with Foodstuffs or Woolworths NZ.
 
-## Add to Home Screen (mobile PWA)
-
-**iPhone Safari**: Open [http://localhost:3000](http://localhost:3000) → Share → **Add to Home Screen**  
-**Android Chrome**: Open → ⋮ → **Add to Home Screen**
-
-No App Store account required.
-
-## Daily Specials Automation
-
-The GitHub Actions workflow (`.github/workflows/daily_scrape.yml`) runs every day at 06:00 NZST.  
-It calls `POST /specials/scan` which:
-1. Pulls **real specials** from PAK'nSAVE Kilbirnie, Woolworths Kilbirnie and New World Newtown (`services/live_prices.py`, using the chains' own website APIs)
-2. Deletes a store's sample (seed) products once its real data has arrived
-3. Looks up the real price of every recipe ingredient at all 3 stores (recipe costs, recipe → cart, store comparison)
-4. Matches `email_alert=1` favorites against specials, records them in `favorite_matches`, and emails `ALERT_EMAIL`
-
-The same refresh also runs when the backend starts, if prices are not from today (`LIVE_PRICES=0` turns that off).
-Only if every store is unreachable does it fall back to the seeded sample specials.
-The chain APIs are unofficial and can change; a failing store keeps its last saved prices.
-
-Trigger manually: **Actions → Daily Specials Scrape → Run workflow**
+MIT licensed. See [LICENSE](LICENSE).
